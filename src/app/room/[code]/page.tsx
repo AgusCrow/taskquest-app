@@ -29,6 +29,7 @@ import {
   Heart,
   Target
 } from 'lucide-react';
+import { io, Socket } from 'socket.io-client';
 
 interface PlayerState {
   id: string;
@@ -134,6 +135,12 @@ export default function RoomPage() {
     category: 'personal',
     isPublic: true
   });
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [playerState, setPlayerState] = useState({
+    activity: '',
+    mood: 'neutral' as const,
+    socialBattery: 100
+  });
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -145,8 +152,127 @@ export default function RoomPage() {
 
     if (status === 'authenticated' && roomCode) {
       loadRoomData();
+      setupSocketConnection();
     }
+
+    return () => {
+      if (socket) {
+        socket.disconnect();
+      }
+    };
   }, [status, roomCode, router]);
+
+  const setupSocketConnection = () => {
+    if (!session?.user) return;
+
+    const socketInstance = io({
+      path: '/api/socketio',
+    });
+
+    setSocket(socketInstance);
+
+    // Connect and join room
+    socketInstance.on('connect', () => {
+      console.log('Connected to socket server');
+      
+      // First get the room data to find the room ID
+      fetch(`/api/rooms/${roomCode}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data.room) {
+            // Join the room with both room ID and user ID
+            socketInstance.emit('join-room', {
+              roomId: data.room.id,
+              userId: session.user.id
+            });
+          }
+        })
+        .catch(err => console.error('Error getting room for socket:', err));
+    });
+
+    // Listen for real-time events
+    socketInstance.on('player-joined', (data: any) => {
+      console.log('Player joined:', data);
+      if (data.player) {
+        setPlayers(prev => {
+          const existing = prev.find(p => p.userId === data.playerId);
+          if (existing) {
+            return prev.map(p => p.userId === data.playerId ? data.player : p);
+          } else {
+            return [...prev, data.player];
+          }
+        });
+      }
+    });
+
+    socketInstance.on('player-updated', (data: any) => {
+      console.log('Player updated:', data);
+      setPlayers(prev => 
+        prev.map(p => 
+          p.userId === data.playerId 
+            ? { ...p, ...data.updates, user: data.player?.user || p.user }
+            : p
+        )
+      );
+    });
+
+    socketInstance.on('player-left', (data: any) => {
+      console.log('Player left:', data);
+      setPlayers(prev => 
+        prev.map(p => 
+          p.userId === data.playerId 
+            ? { ...p, isOnline: false }
+            : p
+        )
+      );
+    });
+
+    socketInstance.on('player-offline', (data: any) => {
+      console.log('Player offline:', data);
+      setPlayers(prev => 
+        prev.map(p => 
+          p.userId === data.playerId 
+            ? { ...p, isOnline: false }
+            : p
+        )
+      );
+    });
+
+    socketInstance.on('task-created', (data: any) => {
+      console.log('Task created:', data);
+      if (data.task) {
+        setTasks(prev => [...prev, data.task]);
+      }
+    });
+
+    socketInstance.on('task-completed', (data: any) => {
+      console.log('Task completed:', data);
+      setTasks(prev => 
+        prev.map(t => 
+          t.id === data.taskId 
+            ? { ...t, isCompleted: true, completedAt: new Date().toISOString() }
+            : t
+        )
+      );
+      
+      // Show notification for current user
+      if (data.userId === session?.user?.id) {
+        alert(`¡Tarea completada! +${data.xpReward} XP`);
+        if (data.newLevel > (session?.user?.level || 1)) {
+          alert(`¡Felicidades! Has subido al nivel ${data.newLevel}`);
+        }
+      }
+    });
+
+    socketInstance.on('error', (data: any) => {
+      console.error('Socket error:', data);
+      setError(data.message || 'Error de conexión');
+    });
+
+    socketInstance.on('connected', (data: any) => {
+      console.log('Socket connected:', data);
+    });
+  };
 
   const loadRoomData = async () => {
     try {
@@ -199,6 +325,11 @@ export default function RoomPage() {
         throw new Error(data.error || 'Error creando tarea');
       }
 
+      // Emit socket event for real-time update
+      if (socket && data.task) {
+        socket.emit('task-created', { taskId: data.task.id, task: data.task });
+      }
+
       // Recargar tareas
       const tasksResponse = await fetch(`/api/rooms/${roomCode}/tasks`);
       const tasksData = await tasksResponse.json();
@@ -234,6 +365,16 @@ export default function RoomPage() {
         throw new Error(data.error || 'Error completando tarea');
       }
 
+      // Emit socket event for real-time update
+      if (socket) {
+        socket.emit('task-completed', { 
+          taskId, 
+          userId: session?.user?.id,
+          xpReward: data.xpGained,
+          newLevel: data.newLevel
+        });
+      }
+
       // Recargar tareas
       const tasksResponse = await fetch(`/api/rooms/${roomCode}/tasks`);
       const tasksData = await tasksResponse.json();
@@ -248,6 +389,37 @@ export default function RoomPage() {
     } catch (error) {
       console.error('Error completando tarea:', error);
       alert('Error completando tarea');
+    }
+  };
+
+  const updatePlayerState = async (updates: Partial<typeof playerState>) => {
+    if (!session?.user || !room) return;
+
+    try {
+      const updatedState = { ...playerState, ...updates };
+      setPlayerState(updatedState);
+
+      // Update via API
+      const response = await fetch(`/api/player-state/${room.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedState)
+      });
+
+      if (!response.ok) {
+        throw new Error('Error actualizando estado');
+      }
+
+      // Emit socket event for real-time update
+      if (socket) {
+        socket.emit('player-state-update', {
+          playerId: session.user.id,
+          updates: updatedState
+        });
+      }
+    } catch (error) {
+      console.error('Error updating player state:', error);
+      alert('Error actualizando estado');
     }
   };
 
@@ -315,6 +487,69 @@ export default function RoomPage() {
             </Button>
           </div>
         </div>
+
+        {/* Player State Controls */}
+        <Card className="bg-white/10 backdrop-blur-sm border-white/20 mb-8">
+          <CardHeader>
+            <CardTitle className="text-white flex items-center gap-2">
+              <Activity className="w-5 h-5" />
+              Tu Estado
+            </CardTitle>
+            <CardDescription className="text-blue-200">
+              Actualiza tu estado en tiempo real para que otros jugadores te vean
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="text-sm font-medium text-white mb-2 block">Actividad</label>
+                <select 
+                  value={playerState.activity}
+                  onChange={(e) => updatePlayerState({ activity: e.target.value })}
+                  className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                >
+                  <option value="">Ninguna</option>
+                  <option value="trabajando">Trabajando</option>
+                  <option value="descansando">Descansando</option>
+                  <option value="estudiando">Estudiando</option>
+                  <option value="ejercitando">Ejercitando</option>
+                  <option value="escuchando_musica">Escuchando música</option>
+                  <option value="socializando">Socializando</option>
+                  <option value="enfocado">Enfocado</option>
+                </select>
+              </div>
+              
+              <div>
+                <label className="text-sm font-medium text-white mb-2 block">Estado de Ánimo</label>
+                <select 
+                  value={playerState.mood}
+                  onChange={(e) => updatePlayerState({ mood: e.target.value as any })}
+                  className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                >
+                  <option value="neutral">Neutral</option>
+                  <option value="happy">Feliz</option>
+                  <option value="sad">Triste</option>
+                  <option value="tired">Cansado</option>
+                  <option value="energetic">Energético</option>
+                </select>
+              </div>
+              
+              <div>
+                <label className="text-sm font-medium text-white mb-2 block">
+                  Batería Social: {playerState.socialBattery}%
+                </label>
+                <input 
+                  type="range" 
+                  min="0" 
+                  max="100" 
+                  value={playerState.socialBattery}
+                  onChange={(e) => updatePlayerState({ socialBattery: parseInt(e.target.value) })}
+                  className="w-full"
+                />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Players Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6 mb-8">
@@ -473,12 +708,12 @@ export default function RoomPage() {
               <TabsContent value="completed">
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {tasks.filter(task => task.isCompleted).map((task) => (
-                    <Card key={task.id} className="bg-white/5 border-white/10 opacity-60">
+                    <Card key={task.id} className="bg-white/5 border-white/10 opacity-75">
                       <CardHeader className="pb-2">
                         <div className="flex items-center justify-between">
                           <CardTitle className="text-sm text-white line-through">{task.title}</CardTitle>
                           <Badge className="text-xs bg-green-500/20 text-green-300">
-                            Completada
+                            +{task.xpReward} XP
                           </Badge>
                         </div>
                         {task.description && (
@@ -488,8 +723,20 @@ export default function RoomPage() {
                         )}
                       </CardHeader>
                       <CardContent>
-                        <div className="text-xs text-green-400">
-                          Completada el {new Date(task.completedAt!).toLocaleDateString()}
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Badge variant="outline" className="text-xs border-white/20 text-blue-200">
+                              Dificultad {task.difficulty}
+                            </Badge>
+                            {task.category && (
+                              <Badge variant="outline" className="text-xs border-white/20 text-green-200">
+                                {task.category}
+                              </Badge>
+                            )}
+                          </div>
+                          <Badge className="text-xs bg-green-600 text-white">
+                            Completada
+                          </Badge>
                         </div>
                       </CardContent>
                     </Card>
@@ -499,18 +746,44 @@ export default function RoomPage() {
 
               <TabsContent value="create">
                 <form onSubmit={handleCreateTask} className="space-y-4">
+                  <div>
+                    <label className="text-sm font-medium text-white mb-2 block">Título de la Tarea</label>
+                    <input
+                      type="text"
+                      placeholder="Nueva tarea..."
+                      value={createTaskForm.title}
+                      onChange={(e) => setCreateTaskForm({ ...createTaskForm, title: e.target.value })}
+                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200"
+                      required
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="text-sm font-medium text-white mb-2 block">Descripción (opcional)</label>
+                    <textarea
+                      placeholder="Descripción de la tarea..."
+                      value={createTaskForm.description}
+                      onChange={(e) => setCreateTaskForm({ ...createTaskForm, description: e.target.value })}
+                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200 h-20 resize-none"
+                    />
+                  </div>
+                  
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="text-sm font-medium text-white mb-2 block">Título de la Tarea</label>
-                      <input
-                        type="text"
-                        placeholder="Estudiar para el examen"
-                        value={createTaskForm.title}
-                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, title: e.target.value })}
-                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200"
-                        required
-                      />
+                      <label className="text-sm font-medium text-white mb-2 block">Dificultad</label>
+                      <select 
+                        value={createTaskForm.difficulty}
+                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, difficulty: e.target.value })}
+                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                      >
+                        <option value="1">Muy Fácil (10 XP)</option>
+                        <option value="2">Fácil (20 XP)</option>
+                        <option value="3">Normal (30 XP)</option>
+                        <option value="4">Difícil (40 XP)</option>
+                        <option value="5">Muy Difícil (50 XP)</option>
+                      </select>
                     </div>
+                    
                     <div>
                       <label className="text-sm font-medium text-white mb-2 block">Categoría</label>
                       <select 
@@ -526,42 +799,18 @@ export default function RoomPage() {
                       </select>
                     </div>
                   </div>
-                  <div>
-                    <label className="text-sm font-medium text-white mb-2 block">Descripción (opcional)</label>
-                    <textarea
-                      placeholder="Describe la tarea..."
-                      value={createTaskForm.description}
-                      onChange={(e) => setCreateTaskForm({ ...createTaskForm, description: e.target.value })}
-                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200 h-20 resize-none"
+                  
+                  <div className="flex items-center gap-2">
+                    <input 
+                      type="checkbox" 
+                      id="public" 
+                      checked={createTaskForm.isPublic}
+                      onChange={(e) => setCreateTaskForm({ ...createTaskForm, isPublic: e.target.checked })}
+                      className="rounded"
                     />
+                    <label htmlFor="public" className="text-sm text-white">Tarea pública (visible para todos)</label>
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-sm font-medium text-white mb-2 block">Dificultad</label>
-                      <select 
-                        value={createTaskForm.difficulty}
-                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, difficulty: e.target.value })}
-                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
-                      >
-                        <option value="1">Muy Fácil (10 XP)</option>
-                        <option value="2">Fácil (20 XP)</option>
-                        <option value="3">Normal (30 XP)</option>
-                        <option value="4">Difícil (40 XP)</option>
-                        <option value="5">Muy Difícil (50 XP)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-sm font-medium text-white mb-2 block">Visibilidad</label>
-                      <select 
-                        value={createTaskForm.isPublic.toString()}
-                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, isPublic: e.target.value === 'true' })}
-                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
-                      >
-                        <option value="true">Pública</option>
-                        <option value="false">Privada</option>
-                      </select>
-                    </div>
-                  </div>
+                  
                   <Button type="submit" className="bg-purple-600 hover:bg-purple-700 text-white">
                     <Plus className="w-4 h-4 mr-2" />
                     Crear Tarea
