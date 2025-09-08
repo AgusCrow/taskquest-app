@@ -8,46 +8,42 @@ export async function POST(request: NextRequest) {
     const session = await getServerSession(authOptions);
     
     if (!session?.user?.id) {
-      return NextResponse.json(
-        { error: 'No autorizado' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
     }
 
     const { code } = await request.json();
 
     if (!code) {
-      return NextResponse.json(
-        { error: 'El código de la sala es requerido' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Código de sala es requerido' }, { status: 400 });
     }
 
     // Buscar la sala por código
     const room = await db.room.findUnique({
       where: { code: code.toUpperCase() },
       include: {
-        _count: {
-          select: {
-            members: true
+        creator: {
+          select: { id: true, username: true }
+        },
+        members: {
+          include: {
+            user: {
+              select: { id: true, username: true }
+            }
           }
+        },
+        _count: {
+          select: { members: true }
         }
       }
     });
 
     if (!room) {
-      return NextResponse.json(
-        { error: 'Sala no encontrada' },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: 'Sala no encontrada' }, { status: 404 });
     }
 
     // Verificar si la sala está llena
     if (room._count.members >= room.maxPlayers) {
-      return NextResponse.json(
-        { error: 'La sala está llena' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'La sala está llena' }, { status: 400 });
     }
 
     // Verificar si el usuario ya es miembro
@@ -61,13 +57,10 @@ export async function POST(request: NextRequest) {
     });
 
     if (existingMember) {
-      return NextResponse.json(
-        { error: 'Ya eres miembro de esta sala' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Ya eres miembro de esta sala' }, { status: 400 });
     }
 
-    // Agregar al usuario como miembro de la sala
+    // Añadir usuario como miembro
     await db.roomMember.create({
       data: {
         userId: session.user.id,
@@ -86,16 +79,12 @@ export async function POST(request: NextRequest) {
       }
     });
 
-    return NextResponse.json({
+    return NextResponse.json({ 
       message: 'Te has unido a la sala exitosamente',
-      roomId: room.id
+      room 
     });
-
   } catch (error) {
-    console.error('Error uniéndose a la sala:', error);
-    return NextResponse.json(
-      { error: 'Error interno del servidor' },
-      { status: 500 }
-    );
+    console.error('Error uniéndose a sala:', error);
+    return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 });
   }
 }

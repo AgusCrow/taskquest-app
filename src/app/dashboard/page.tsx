@@ -28,6 +28,14 @@ export default function Dashboard() {
   const router = useRouter();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
+  const [createRoomForm, setCreateRoomForm] = useState({ 
+    name: '', 
+    maxPlayers: '4', 
+    isPrivate: false 
+  });
+  const [joinRoomCode, setJoinRoomCode] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -38,30 +46,47 @@ export default function Dashboard() {
     }
 
     if (status === 'authenticated') {
-      // Simular carga de datos de salas para evitar errores de API
-      const mockRooms: Room[] = [
-        {
-          id: '1',
-          name: 'Sala de Estudio',
-          code: 'STUDY123',
-          maxPlayers: 4,
-          isPrivate: false,
-          creatorId: session.user.id,
-          _count: { members: 3 }
-        },
-        {
-          id: '2',
-          name: 'Equipo de Trabajo',
-          code: 'WORK456',
-          maxPlayers: 5,
-          isPrivate: true,
-          creatorId: '2',
-          _count: { members: 2 }
+      // Cargar salas reales del usuario
+      const loadRooms = async () => {
+        try {
+          const response = await fetch('/api/rooms');
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || 'Error cargando salas');
+          }
+
+          setRooms(data.rooms);
+        } catch (error) {
+          console.error('Error cargando salas:', error);
+          // Usar datos mock como fallback
+          const mockRooms: Room[] = [
+            {
+              id: '1',
+              name: 'Sala de Estudio',
+              code: 'STUDY123',
+              maxPlayers: 4,
+              isPrivate: false,
+              creatorId: session.user.id,
+              _count: { members: 3 }
+            },
+            {
+              id: '2',
+              name: 'Equipo de Trabajo',
+              code: 'WORK456',
+              maxPlayers: 5,
+              isPrivate: true,
+              creatorId: '2',
+              _count: { members: 2 }
+            }
+          ];
+          setRooms(mockRooms);
+        } finally {
+          setLoading(false);
         }
-      ];
-      
-      setRooms(mockRooms);
-      setLoading(false);
+      };
+
+      loadRooms();
     }
   }, [status, session, router]);
 
@@ -79,6 +104,88 @@ export default function Dashboard() {
 
   const handleSignOut = () => {
     signOut({ callbackUrl: '/' });
+  };
+
+  const handleCreateRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+
+    if (!createRoomForm.name.trim()) {
+      setError('El nombre de la sala es requerido');
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: createRoomForm.name,
+          maxPlayers: parseInt(createRoomForm.maxPlayers),
+          isPrivate: createRoomForm.isPrivate
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Error creando sala');
+      }
+
+      setSuccess('¡Sala creada exitosamente!');
+      setRooms(prev => [...prev, data.room]);
+      setCreateRoomForm({ name: '', maxPlayers: '4', isPrivate: false });
+      
+      // Redirigir a la sala después de un breve retraso
+      setTimeout(() => {
+        router.push(`/room/${data.room.code}`);
+      }, 1000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error creando sala');
+    }
+  };
+
+  const handleJoinRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+
+    if (!joinRoomCode.trim()) {
+      setError('El código de la sala es requerido');
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/rooms/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: joinRoomCode.toUpperCase() })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Error uniéndose a la sala');
+      }
+
+      setSuccess('¡Te has unido a la sala exitosamente!');
+      setJoinRoomCode('');
+      
+      // Recargar la lista de salas
+      const roomsResponse = await fetch('/api/rooms');
+      const roomsData = await roomsResponse.json();
+      if (roomsResponse.ok) {
+        setRooms(roomsData.rooms);
+      }
+      
+      // Redirigir a la sala después de un breve retraso
+      setTimeout(() => {
+        router.push(`/room/${joinRoomCode.toUpperCase()}`);
+      }, 1000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error uniéndose a la sala');
+    }
   };
 
   if (status === 'loading' || loading) {
@@ -225,7 +332,7 @@ export default function Dashboard() {
                       <Button 
                         size="sm" 
                         className="bg-purple-600 hover:bg-purple-700"
-                        onClick={() => alert(`Entrando a la sala: ${room.name}`)}
+                        onClick={() => router.push(`/room/${room.code}`)}
                       >
                         Entrar
                       </Button>
@@ -245,18 +352,25 @@ export default function Dashboard() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-4">
+                <form onSubmit={handleCreateRoom} className="space-y-4">
                   <div>
                     <label className="text-sm font-medium text-white mb-2 block">Nombre de la Sala</label>
                     <input
                       type="text"
                       placeholder="Mi Sala de TaskQuest"
+                      value={createRoomForm.name}
+                      onChange={(e) => setCreateRoomForm({ ...createRoomForm, name: e.target.value })}
                       className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200"
+                      required
                     />
                   </div>
                   <div>
                     <label className="text-sm font-medium text-white mb-2 block">Máximo de Jugadores</label>
-                    <select className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white">
+                    <select 
+                      value={createRoomForm.maxPlayers}
+                      onChange={(e) => setCreateRoomForm({ ...createRoomForm, maxPlayers: e.target.value })}
+                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                    >
                       <option value="2">2 Jugadores</option>
                       <option value="3">3 Jugadores</option>
                       <option value="4">4 Jugadores</option>
@@ -264,14 +378,20 @@ export default function Dashboard() {
                     </select>
                   </div>
                   <div className="flex items-center gap-2">
-                    <input type="checkbox" id="private" className="rounded" />
+                    <input 
+                      type="checkbox" 
+                      id="private" 
+                      checked={createRoomForm.isPrivate}
+                      onChange={(e) => setCreateRoomForm({ ...createRoomForm, isPrivate: e.target.checked })}
+                      className="rounded"
+                    />
                     <label htmlFor="private" className="text-sm text-white">Sala Privada</label>
                   </div>
-                  <Button className="bg-purple-600 hover:bg-purple-700 text-white" onClick={() => alert('Función de crear sala próximamente')}>
+                  <Button type="submit" className="bg-purple-600 hover:bg-purple-700 text-white">
                     <Plus className="w-4 h-4 mr-2" />
                     Crear Sala
                   </Button>
-                </div>
+                </form>
               </CardContent>
             </Card>
           </TabsContent>
@@ -285,24 +405,39 @@ export default function Dashboard() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-4">
+                <form onSubmit={handleJoinRoom} className="space-y-4">
                   <div>
                     <label className="text-sm font-medium text-white mb-2 block">Código de la Sala</label>
                     <input
                       type="text"
                       placeholder="Ej: STUDY123"
+                      value={joinRoomCode}
+                      onChange={(e) => setJoinRoomCode(e.target.value.toUpperCase())}
                       className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200 uppercase"
+                      required
                     />
                   </div>
-                  <Button className="bg-purple-600 hover:bg-purple-700 text-white" onClick={() => alert('Función de unirse a sala próximamente')}>
+                  <Button type="submit" className="bg-purple-600 hover:bg-purple-700 text-white">
                     <Gamepad2 className="w-4 h-4 mr-2" />
                     Unirse a Sala
                   </Button>
-                </div>
+                </form>
               </CardContent>
             </Card>
           </TabsContent>
         </Tabs>
+        
+        {error && (
+          <div className="mt-4 p-4 bg-red-500/20 border border-red-500/50 rounded-md">
+            <p className="text-red-100 text-sm">{error}</p>
+          </div>
+        )}
+        
+        {success && (
+          <div className="mt-4 p-4 bg-green-500/20 border border-green-500/50 rounded-md">
+            <p className="text-green-100 text-sm">{success}</p>
+          </div>
+        )}
       </div>
     </div>
   );
