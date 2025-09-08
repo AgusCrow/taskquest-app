@@ -38,14 +38,19 @@ export default function Dashboard() {
   const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    console.log('Dashboard useEffect - status:', status);
+    console.log('Dashboard useEffect - session:', session);
+    
     if (status === 'loading') return;
     
     if (status === 'unauthenticated') {
+      console.log('User unauthenticated, redirecting to home...');
       router.push('/');
       return;
     }
 
     if (status === 'authenticated') {
+      console.log('User authenticated, loading rooms...');
       // Cargar salas reales del usuario
       const loadRooms = async () => {
         try {

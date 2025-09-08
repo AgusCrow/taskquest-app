@@ -89,5 +89,17 @@ export const authOptions: NextAuthOptions = {
     signIn: '/',
     signUp: '/'
   },
-  secret: process.env.NEXTAUTH_SECRET || 'your-secret-key-here'
+  secret: process.env.NEXTAUTH_SECRET || 'your-secret-key-here',
+  useSecureCookies: process.env.NODE_ENV === 'production',
+  cookies: {
+    sessionToken: {
+      name: `next-auth.session-token`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: process.env.NODE_ENV === 'production',
+      },
+    },
+  },
 };

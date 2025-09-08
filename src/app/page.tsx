@@ -30,23 +30,27 @@ export default function Home() {
     setSuccess('');
     setIsLoading(true);
     
+    console.log('Attempting login with:', loginForm);
+    
     try {
       const result = await signIn('credentials', {
         username: loginForm.username,
         password: loginForm.password,
-        redirect: false
+        redirect: true,
+        callbackUrl: '/dashboard'
       });
       
+      console.log('Login result:', result);
+      
+      // Si redirect: true, no necesitamos manejar la redirección manualmente
       if (result?.error) {
         throw new Error(result.error || 'Error al iniciar sesión');
       }
       
       setSuccess('¡Inicio de sesión exitoso!');
-      // Redirigir al dashboard
-      setTimeout(() => {
-        window.location.href = '/dashboard';
-      }, 1000);
+      // La redirección se manejará automáticamente por NextAuth
     } catch (err) {
+      console.error('Login error:', err);
       setError(err instanceof Error ? err.message : 'Error al iniciar sesión');
     } finally {
       setIsLoading(false);
