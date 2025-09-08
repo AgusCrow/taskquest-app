@@ -1,0 +1,156 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  email     String?  @unique
+  password  String
+  name      String?
+  avatar    String?
+  level     Int      @default(1)
+  experience Int     @default(0)
+  totalXP   Int      @default(0)
+  wins      Int      @default(0)
+  draws     Int      @default(0)
+  losses    Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  createdRooms Room[]       @relation("RoomCreator")
+  roomMembers  RoomMember[]
+  playerStates PlayerState[]
+  taskAssignments TaskAssignment[]
+  gameSessions  GameSession[]
+  gameSessionsAsPlayer GameSession[] @relation("GamePlayers")
+
+  @@map("users")
+}
+
+model Room {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  maxPlayers  Int      @default(5)
+  isPrivate   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  creatorId   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relaciones
+  creator     User         @relation("RoomCreator", fields: [creatorId], references: [id])
+  members     RoomMember[]
+  gameSessions GameSession[]
+  playerStates PlayerState[]
+  taskAssignments TaskAssignment[]
+
+  @@map("rooms")
+}
+
+model RoomMember {
+  id     String @id @default(cuid())
+  userId String
+  roomId String
+  joinedAt DateTime @default(now())
+  leftAt  DateTime?
+
+  // Relaciones
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roomId])
+  @@map("room_members")
+}
+
+model Task {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  difficulty  Int      @default(1) // 1-5
+  xpReward    Int      @default(10)
+  category    String?  // "personal", "trabajo", "estudio", etc.
+  isPublic    Boolean  @default(true)
+  isCompleted Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  completedAt DateTime?
+  completedBy String?
+
+  // Relaciones
+  assignments TaskAssignment[]
+  currentPlayerState PlayerState?
+
+  @@map("tasks")
+}
+
+model TaskAssignment {
+  id          String   @id @default(cuid())
+  taskId      String
+  userId      String
+  roomId      String?
+  assignedAt  DateTime @default(now())
+  completedAt DateTime?
+  isCompleted Boolean  @default(false)
+
+  // Relaciones
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room Room? @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@map("task_assignments")
+}
+
+model PlayerState {
+  id            String   @id @default(cuid())
+  userId        String
+  roomId        String
+  activity      String?  // "trabajando", "descansando", "jugando", etc.
+  mood          String   @default("neutral") // "happy", "sad", "neutral", "tired", "energetic"
+  socialBattery Int      @default(100) // 0-100
+  isOnline      Boolean  @default(true)
+  lastSeen      DateTime @default(now())
+  currentTaskId String?  @unique
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relaciones
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room        Room       @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  currentTask Task?      @relation(fields: [currentTaskId], references: [id])
+
+  @@unique([userId, roomId])
+  @@map("player_states")
+}
+
+model GameSession {
+  id          String   @id @default(cuid())
+  roomId      String
+  name        String
+  status      String   @default("active") // "active", "completed", "abandoned"
+  startedAt   DateTime @default(now())
+  endedAt     DateTime?
+  winnerId    String?
+  description String?
+
+  // Relaciones
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  winner User?  @relation(fields: [winnerId], references: [id])
+  players User[] @relation("GamePlayers")
+
+  @@map("game_sessions")
+}
