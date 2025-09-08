@@ -127,6 +127,13 @@ export default function RoomPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [createTaskForm, setCreateTaskForm] = useState({
+    title: '',
+    description: '',
+    difficulty: '3',
+    category: 'personal',
+    isPublic: true
+  });
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -168,6 +175,79 @@ export default function RoomPage() {
       setError('Error cargando datos de la sala');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!createTaskForm.title.trim()) {
+      alert('El título de la tarea es requerido');
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/rooms/${roomCode}/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(createTaskForm)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Error creando tarea');
+      }
+
+      // Recargar tareas
+      const tasksResponse = await fetch(`/api/rooms/${roomCode}/tasks`);
+      const tasksData = await tasksResponse.json();
+      if (tasksResponse.ok) {
+        setTasks(tasksData.tasks);
+      }
+
+      // Limpiar formulario
+      setCreateTaskForm({
+        title: '',
+        description: '',
+        difficulty: '3',
+        category: 'personal',
+        isPublic: true
+      });
+
+      alert('¡Tarea creada exitosamente!');
+    } catch (error) {
+      console.error('Error creando tarea:', error);
+      alert('Error creando tarea');
+    }
+  };
+
+  const handleCompleteTask = async (taskId: string) => {
+    try {
+      const response = await fetch(`/api/tasks/${taskId}/complete`, {
+        method: 'POST'
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Error completando tarea');
+      }
+
+      // Recargar tareas
+      const tasksResponse = await fetch(`/api/rooms/${roomCode}/tasks`);
+      const tasksData = await tasksResponse.json();
+      if (tasksResponse.ok) {
+        setTasks(tasksData.tasks);
+      }
+
+      alert(`¡Tarea completada! +${data.xpGained} XP`);
+      if (data.newLevel > (session?.user?.level || 1)) {
+        alert(`¡Felicidades! Has subido al nivel ${data.newLevel}`);
+      }
+    } catch (error) {
+      console.error('Error completando tarea:', error);
+      alert('Error completando tarea');
     }
   };
 
@@ -376,7 +456,11 @@ export default function RoomPage() {
                               </Badge>
                             )}
                           </div>
-                          <Button size="sm" className="bg-green-600 hover:bg-green-700">
+                          <Button 
+                            size="sm" 
+                            className="bg-green-600 hover:bg-green-700"
+                            onClick={() => handleCompleteTask(task.id)}
+                          >
                             Completar
                           </Button>
                         </div>
@@ -414,19 +498,26 @@ export default function RoomPage() {
               </TabsContent>
 
               <TabsContent value="create">
-                <div className="space-y-4">
+                <form onSubmit={handleCreateTask} className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="text-sm font-medium text-white mb-2 block">Título de la Tarea</label>
                       <input
                         type="text"
                         placeholder="Estudiar para el examen"
+                        value={createTaskForm.title}
+                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, title: e.target.value })}
                         className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200"
+                        required
                       />
                     </div>
                     <div>
                       <label className="text-sm font-medium text-white mb-2 block">Categoría</label>
-                      <select className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white">
+                      <select 
+                        value={createTaskForm.category}
+                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, category: e.target.value })}
+                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                      >
                         <option value="personal">Personal</option>
                         <option value="trabajo">Trabajo</option>
                         <option value="estudio">Estudio</option>
@@ -439,13 +530,19 @@ export default function RoomPage() {
                     <label className="text-sm font-medium text-white mb-2 block">Descripción (opcional)</label>
                     <textarea
                       placeholder="Describe la tarea..."
+                      value={createTaskForm.description}
+                      onChange={(e) => setCreateTaskForm({ ...createTaskForm, description: e.target.value })}
                       className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white placeholder:text-blue-200 h-20 resize-none"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="text-sm font-medium text-white mb-2 block">Dificultad</label>
-                      <select className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white">
+                      <select 
+                        value={createTaskForm.difficulty}
+                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, difficulty: e.target.value })}
+                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                      >
                         <option value="1">Muy Fácil (10 XP)</option>
                         <option value="2">Fácil (20 XP)</option>
                         <option value="3">Normal (30 XP)</option>
@@ -455,17 +552,21 @@ export default function RoomPage() {
                     </div>
                     <div>
                       <label className="text-sm font-medium text-white mb-2 block">Visibilidad</label>
-                      <select className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white">
+                      <select 
+                        value={createTaskForm.isPublic.toString()}
+                        onChange={(e) => setCreateTaskForm({ ...createTaskForm, isPublic: e.target.value === 'true' })}
+                        className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-md text-white"
+                      >
                         <option value="true">Pública</option>
                         <option value="false">Privada</option>
                       </select>
                     </div>
                   </div>
-                  <Button className="bg-purple-600 hover:bg-purple-700 text-white">
+                  <Button type="submit" className="bg-purple-600 hover:bg-purple-700 text-white">
                     <Plus className="w-4 h-4 mr-2" />
                     Crear Tarea
                   </Button>
-                </div>
+                </form>
               </TabsContent>
             </Tabs>
           </CardContent>
