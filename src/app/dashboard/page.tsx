@@ -231,6 +231,14 @@ export default function Dashboard() {
               <Settings className="w-4 h-4 mr-2" />
               Configuración
             </Button>
+            <Button variant="outline" size="sm" className="text-white border-white/20 hover:bg-white/10" onClick={() => router.push('/tasks')}>
+              <Target className="w-4 h-4 mr-2" />
+              Mis Tareas
+            </Button>
+            <Button variant="outline" size="sm" className="text-white border-white/20 hover:bg-white/10" onClick={() => router.push('/profile')}>
+              <User className="w-4 h-4 mr-2" />
+              Mi Perfil
+            </Button>
             <Button 
               variant="outline" 
               size="sm" 
